@@ -156,6 +156,10 @@ const DEFAULT_ENTITIES = {
     stat_evac_charge: ['sensor.sigen_plant_total_charged_energy_of_the_evac', 'sensor.sigen_ac_charger_total_energy_consumed'],
     // With split_ac_chargers, the second AC charger's own lifetime counter; left empty, ac_charger_total_energy_2's.
     stat_evac_charge_2: [],
+    // The home's own consumption counter (e.g. an Enphase consumption meter, without the EV chargers). Set, Energy
+    // statistics show it as LOAD and what the sources supply beyond every consumer as LOSSES (the battery's and the
+    // inverter's conversion losses); left empty, LOAD is that remainder.
+    stat_home: [],
     daily_battery_discharge_energy: ['sensor.sigen_plant_daily_battery_discharge_energy', 'sensor.sigen_inverter_daily_discharge_energy'],
     // Today's solar forecast for all PV, in energy: Forecast.Solar's estimated energy production today, or Solcast's
     // forecast today. The one on the forecast the Energy dashboard uses comes first (_forecastToday).
@@ -230,6 +234,7 @@ const SIGENERGY2MQTT_ENTITIES = {
     stat_grid_export: ['sensor.sigen_0_grid_sensor_lifetime_export_energy', 'sensor.sigen_0_si_total_exported_energy'],
     stat_evac_charge: ['sensor.sigen_0_si_total_ev_ac_charged_energy', 'sensor.sigen_0_ac_charger_1_total_energy_consumed', 'sensor.sigen_0_ac_charger_2_total_energy_consumed'],
     stat_evac_charge_2: [],
+    stat_home: [],
     daily_battery_discharge_energy: ['sensor.sigen_0_daily_discharge_energy', 'sensor.sigen_0_inverter_1_daily_discharge_energy'],
     solar_forecast_today: DEFAULT_ENTITIES.solar_forecast_today,
     weather: DEFAULT_ENTITIES.weather,
@@ -388,20 +393,23 @@ const STAT_SOURCES = [
 const STAT_SINKS = [
     { name: 'BATTERY', color: 'var(--c-battery)', key: 'stat_battery_charge', caption: 'Charged' },
     { name: 'EVDC', color: 'var(--sk-evdc)', key: 'dc_charger_lifetime_charged_energy', caption: 'EVDC Charged' },
+    // LOAD measured by stat_home, when set; then the remainder below is LOSSES (see _statDef), else it is LOAD.
+    { name: 'LOAD', color: 'var(--sk-load)', key: 'stat_home', caption: 'Load' },
     { name: 'LOAD', color: 'var(--sk-load)', key: null, caption: 'Load' },
     { name: 'EVAC', color: 'var(--sk-evac)', key: 'stat_evac_charge', caption: 'EVAC Charged' },
     // Only with split_ac_chargers and a second AC charger; EVAC is then the first charger alone (see _statName).
     { name: 'EVAC 2', color: 'var(--sk-evac2)', key: 'stat_evac_charge_2', caption: 'EVAC 2 Charged' },
     { name: 'GRID', color: 'var(--c-grid)', key: 'stat_grid_export', caption: 'Exported' },
 ];
-// How readily each source (solar, battery, EVDC, grid) feeds each consumer (battery, EVDC, load, EVAC, EVAC 2, export);
-// zero where a device would feed itself. Fitted so that the split reproduces the flows the Sigenergy app shows. EVAC 2
-// copies EVAC's column: both are AC chargers, and an empty consumer takes nothing, so the split without it is unchanged.
+// How readily each source (solar, battery, EVDC, grid) feeds each consumer (battery, EVDC, measured load, load or
+// losses, EVAC, EVAC 2, export); zero where a device would feed itself. Fitted so that the split reproduces the flows the
+// Sigenergy app shows. The measured load copies the load's column and EVAC 2 EVAC's; an empty consumer takes nothing, so
+// the split without them is unchanged.
 const STAT_AFFINITY = [
-    [0.7921, 1, 0.0609, 0.0208, 0.0208, 0.0303],
-    [0, 87.6811, 0.108, 0.0151, 0.0151, 0.0049],
-    [0.02, 0, 0.02, 0.02, 0.02, 0.02],
-    [0.0247, 0.0192, 0.1678, 0.0631, 0.0631, 0],
+    [0.7921, 1, 0.0609, 0.0609, 0.0208, 0.0208, 0.0303],
+    [0, 87.6811, 0.108, 0.108, 0.0151, 0.0151, 0.0049],
+    [0.02, 0, 0.02, 0.02, 0.02, 0.02, 0.02],
+    [0.0247, 0.0192, 0.1678, 0.1678, 0.0631, 0.0631, 0],
 ];
 const STAT_RANGES = ['Day', 'Week', 'Month', 'Year', 'Lifetime'];
 // The standalone cards also have a rolling Last 7 days, today included.
@@ -420,10 +428,12 @@ const BAR_SERIES = [
     { name: 'Imported', color: 'var(--c-grid)', source: true, at: 3 },
     { name: 'Charged', color: 'color-mix(in srgb, var(--c-battery) 62%, #000)', at: 0 },
     { name: 'EVDC Charged', color: 'color-mix(in srgb, var(--sk-evdc) 62%, #000)', at: 1 },
-    { name: 'Exported', color: 'color-mix(in srgb, var(--c-grid) 62%, #000)', at: 5 },
+    { name: 'Exported', color: 'color-mix(in srgb, var(--c-grid) 62%, #000)', at: 6 },
     { name: 'Load', color: 'var(--sk-load)', at: 2 },
-    { name: 'EVAC Charged', color: 'var(--sk-evac)', at: 3 },
-    { name: 'EVAC 2 Charged', color: 'var(--sk-evac2)', at: 4 },
+    // The remainder: Load, or Losses beside the measured Load (_statName).
+    { name: 'Load', color: 'var(--sk-load)', at: 3, residual: true },
+    { name: 'EVAC Charged', color: 'var(--sk-evac)', at: 4 },
+    { name: 'EVAC 2 Charged', color: 'var(--sk-evac2)', at: 5 },
 ];
 
 // Weather icons in the style of Sigenergy's app (a sun or moon behind a white cloud), drawn in a 64-unit square.
@@ -2020,6 +2030,17 @@ class SigenergyFlowCard extends HTMLElement {
     _evac2Sources() {
         return this._splitEvac() ? [this._evac2Counter()] : [];
     }
+    // Whether stat_home measures the load, leaving the remainder as losses.
+    _homeMeasured() {
+        return this._has(this._ent('stat_home'));
+    }
+    // A statistics node or bar (from STAT_SINKS or BAR_SERIES) as drawn: the remainder beside the measured load is
+    // LOSSES, and the AC chargers carry their names.
+    _statDef(def) {
+        if (def.key === null || def.residual) return this._homeMeasured()
+            ? { ...def, name: def.residual ? 'Losses' : 'LOSSES', caption: 'Losses', color: 'var(--c-loss)' } : def;
+        return { ...def, name: this._statName(def.name), ...(def.caption ? { caption: this._statName(def.caption) } : {}) };
+    }
     // A statistics node's or bar's name: EVAC reads EVAC 1 beside EVAC 2, or the AC chargers' names when set.
     _statName(name) {
         if (!this._splitEvac()) return name;
@@ -3403,13 +3424,13 @@ class SigenergyFlowCard extends HTMLElement {
                 };
             });
             // Today's bar adds the forecast for the rest of the day, and the days the solar forecast covers have their own.
-            const forecast = this._energyForecast, todayStart = zoneMidnight(Date.now(), zone).getTime(), solarAt = 0, loadAt = BAR_SERIES.findIndex(s => s.name === 'Load');
+            const forecast = this._energyForecast, todayStart = zoneMidnight(Date.now(), zone).getTime(), solarAt = 0, loadAt = BAR_SERIES.findIndex(s => s.name === 'Load' && !s.residual === this._homeMeasured());
             if (forecast && view.current && daily)
                 for (const slot of slots) {
                     const pair = slot.t === todayStart ? forecast.today : slot.t > todayStart && forecast.days.has(slot.t) ? [forecast.days.get(slot.t), forecast.load] : null;
                     if (pair) slot.forecast = { [solarAt]: pair[0] ?? 0, [loadAt]: pair[1] ?? 0 };
                 }
-            const series = BAR_SERIES.map((s, index) => ({ ...s, name: this._statName(s.name), index })).filter(s => (s.source ? sourceIds : sinkIds)[s.at]);
+            const series = BAR_SERIES.map((s, index) => ({ ...this._statDef(s), index })).filter(s => (s.source ? sourceIds : sinkIds)[s.at]);
             show(buckets.size ? `${daily ? 'Daily' : { Year: 'Monthly', Lifetime: 'Yearly' }[view.range]} energy (kWh)` : 'No recorded energy in this range', slots, series);
         } catch (error) {
             if (request !== this._barsRequest) return;
@@ -3569,7 +3590,7 @@ class SigenergyFlowCard extends HTMLElement {
         if (!flows) return clear();
         const total = (list, i) => list === STAT_SOURCES ? flows[i].reduce((a, b) => a + b, 0) : flows.reduce((a, row) => a + row[i], 0);
         // The names go into markup: an AC charger's name comes from the config.
-        const nodes = (list, ids) => list.map((def, i) => ({ ...def, name: escapeHtml(this._statName(def.name)), caption: escapeHtml(this._statName(def.caption)), i, total: total(list, i), shown: !!ids[i] }))
+        const nodes = (list, ids) => list.map((def, i) => this._statDef(def)).map((def, i) => ({ ...def, name: escapeHtml(def.name), caption: escapeHtml(def.caption), i, total: total(list, i), shown: !!ids[i] }))
             .filter(node => node.shown);
         const left = nodes(STAT_SOURCES, stat.sourceIds), right = nodes(STAT_SINKS, stat.sinkIds);
         const sum = list => list.reduce((a, node) => a + node.total, 0);
