@@ -39,7 +39,8 @@ const WALLBOX = { left: .17, right: .955, top: .02, bottom: .433 };
 const DOUBLE_GARAGE = { at: [245, 68], size: [319, 402], car: [0.80792, -0.01126, 0, 0.89884, -67.32, 19.243] };
 // The triple garage's overlay (tools/make-garage-triple.py) as triple-<day|night>.avif, and the transform that moves a car
 // from the existing bay into the third bay, two along; its middle bay is the double garage's new bay (DOUBLE_GARAGE.car).
-const TRIPLE_GARAGE = { at: [114, 68], size: [450, 402], car3: [0.66633, -0.01858, 0, 0.81629, -130.257, 33.952] };
+// [keep] is the scene's left edge that shows the third bay with its wall (the overlay fades into the trees left of it).
+const TRIPLE_GARAGE = { at: [114, 68], size: [450, 402], car3: [0.66633, -0.01858, 0, 0.81629, -130.257, 33.952], keep: 130 };
 // Escapes text for the markup it goes in.
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // The weather conditions with photos of their own (tools/make-weather.py), from GitHub: by day <condition>, at night
@@ -1215,7 +1216,9 @@ class SigenergyFlowCard extends HTMLElement {
         const width = scene.clientWidth;
         if (!width) return;
         const narrow = width < SCENE.narrowBelow && matchMedia('(orientation: portrait)').matches;
-        const [keepLeft, keepRight] = narrow ? SCENE.keepNarrow : SCENE.keep, keepWidth = keepRight - keepLeft;
+        // The triple garage keeps its third bay in view: the scene scales down for it instead of cropping it.
+        const [keepFrom, keepRight] = narrow ? SCENE.keepNarrow : SCENE.keep;
+        const keepLeft = this._tripleGarage && !narrow ? Math.min(keepFrom, TRIPLE_GARAGE.keep) : keepFrom, keepWidth = keepRight - keepLeft;
         let scale = width / Math.min(SCENE.width, Math.max(keepWidth, width / SCENE.scale));
         let height = SCENE.height * scale;
         if (sidebar && sidebar.offsetTop === scene.offsetTop && sidebar.lastElementChild) {
@@ -1240,7 +1243,7 @@ class SigenergyFlowCard extends HTMLElement {
         plane.classList.toggle('compact', scale < .6);
         plane.classList.toggle('narrow', narrow);
         // The double garage needs the scene to show its new bay at this size: otherwise the single garage, as without it.
-        const fits = !narrow && centre - visible / 2 <= DOUBLE_GARAGE.at[0], tripleFits = !narrow && centre - visible / 2 <= TRIPLE_GARAGE.at[0];
+        const fits = !narrow && centre - visible / 2 <= DOUBLE_GARAGE.at[0], tripleFits = !narrow && centre - visible / 2 <= TRIPLE_GARAGE.keep + 1;
         if (fits !== this._doubleFits || tripleFits !== this._tripleFits) {
             this._doubleFits = fits;
             this._tripleFits = tripleFits;
@@ -2844,6 +2847,8 @@ class SigenergyFlowCard extends HTMLElement {
           , triple = garage === 'triple' || (garage === 'auto' && hasAc && hasAc2 && hasDc)
           , double = !triple && (garage === 'double' || (garage === 'auto' && hasAc && (hasAc2 || hasDc)));
         this._doubleGarage = double || triple;
+        // The triple garage widens the scene's protected range (_fitScene), so the scene is laid out again below.
+        const relayout = triple !== !!this._tripleGarage;
         this._tripleGarage = triple;
         // Its light glows, pulsing, while the charger has power (either way for DC) or reads Charging (or Discharging).
         const acOn = ac > 0.025 || reads('ac_charger_state') === 'charging'
@@ -2867,6 +2872,7 @@ class SigenergyFlowCard extends HTMLElement {
             this._plugged = [acCar || (!double && car2) || charging('car_charging'), double && (car2 || charging('car_charging_2'))];
             this._chargingNow = [acOn || (!double && on2), double && on2];
         }
+        if (relayout && this._id('scene')) this._fitScene();
         this._showCars();
         const grid = imp === null && exp === null ? null : (imp ?? 0) - (exp ?? 0);
         this._text('pv', this._power(pv));
