@@ -40,7 +40,8 @@ const DOUBLE_GARAGE = { at: [245, 68], size: [319, 402], car: [0.80792, -0.01126
 // The triple garage's overlay (tools/make-garage-triple.py) as triple-<day|night>.avif, and the transform that moves a car
 // from the existing bay into the third bay, two along; its middle bay is the double garage's new bay (DOUBLE_GARAGE.car).
 // [keep] is the scene's left edge that shows the third bay with its wall (the overlay fades into the trees left of it).
-const TRIPLE_GARAGE = { at: [114, 68], size: [450, 402], car3: [0.66633, -0.01858, 0, 0.81629, -130.257, 33.952], keep: 130 };
+// [reading] is each charger reading's widest, so three fit in the row beside SigenStor: their parts stack and wrap.
+const TRIPLE_GARAGE = { at: [114, 68], size: [450, 402], car3: [0.66633, -0.01858, 0, 0.81629, -130.257, 33.952], keep: 130, reading: 145 };
 // Escapes text for the markup it goes in.
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // The weather conditions with photos of their own (tools/make-weather.py), from GitHub: by day <condition>, at night
@@ -923,6 +924,8 @@ class SigenergyFlowCard extends HTMLElement {
       #chargers.inrow .node{box-sizing:border-box}.sidecol .node.led-by{border-left-color:transparent}#chargers.inrow{flex-direction:row;bottom:auto;transform:none;min-height:0;justify-content:flex-start;align-items:flex-start;gap:max(14px,calc(40px * var(--s)))}
       .compact:not(.narrow) #chargers.inrow .node em span{display:inline}.compact:not(.narrow) #chargers.inrow .node em span+span::before{content:' · '}
       .narrow #chargers.inrow .node{max-width:calc(${READINGS.lower.left - 24 - READINGS.chargers[1]}px * var(--s))}
+      .plane.triple #chargers .node{max-width:calc(${TRIPLE_GARAGE.reading}px * var(--s))}.plane.triple #chargers .node em{white-space:normal}
+      .plane.triple #chargers .node em span,.plane.triple #chargers.inrow .node em span{display:block}.plane.triple #chargers .node em span+span::before,.plane.triple #chargers.inrow .node em span+span::before{content:none}
       .lower{position:absolute;z-index:2;display:grid;align-items:start}.lower .node{position:static}.lower>.node:first-child{min-width:0;padding-right:calc(12px * var(--s))}.lower>.node:first-child em{white-space:normal}
       .sidecol .node{position:static;border-left:1px solid var(--leader);padding-left:max(6px,calc(10px * var(--s)))}
       .node button{all:unset;cursor:pointer;display:block}.node button[disabled]{cursor:default}.nobreak{white-space:nowrap}.narrow #gridButton small{white-space:normal}.node strong .eff{font-size:.55em;font-weight:500;margin-left:.35em}.node button:focus-visible{outline:2px solid #71d3d1}
