@@ -504,6 +504,34 @@ const allocateFlows = (sources, sinks) => {
     return flows;
 };
 
+// Some counters report in jumps: an EV charger's cloud counter can stand still for an hour while the car charges, then
+// add the whole hour's energy in one interval, more than that interval's supply. Such a jump ([rows] in time order, each
+// { t, src, snk }, [load] the residual consumer) is spread back over the intervals the counter stood still in, within
+// [window] ms, into what their supply leaves over; what doesn't fit there goes forward the same way. Totals are kept.
+const spreadStalled = (rows, load, window = 3 * 3600e3) => {
+    const supply = r => r.src.reduce((a, b) => a + b, 0), demand = r => r.snk.reduce((a, b, j) => a + (j === load ? 0 : b), 0);
+    rows.forEach((r, k) => {
+        const excess = demand(r) - supply(r);
+        if (!(excess > 1e-6) || !k) return;
+        const stalled = r.snk.map((v, j) => j !== load && v > 0 && rows[k - 1].snk[j] === 0 ? j : -1).filter(j => j >= 0);
+        const total = stalled.reduce((a, j) => a + r.snk[j], 0);
+        for (const j of stalled) {
+            let move = Math.min(r.snk[j], excess * r.snk[j] / total);
+            for (const dir of [-1, 1])
+                for (let i = k + dir; move > 1e-6 && i >= 0 && i < rows.length && Math.abs(rows[i].t - r.t) <= window; i += dir) {
+                    if (dir < 0 && rows[i].snk[j] !== 0) break;
+                    const spare = supply(rows[i]) - demand(rows[i]);
+                    if (!(spare > 1e-6)) continue;
+                    const m = Math.min(spare, move);
+                    rows[i].snk[j] += m;
+                    r.snk[j] -= m;
+                    move -= m;
+                }
+        }
+    });
+    return rows;
+};
+
 // The least and greatest of [values]: a chart can hold more points than a call takes arguments.
 const extent = values => {
     let least = Infinity, most = -Infinity;
@@ -3490,11 +3518,13 @@ class SigenergyFlowCard extends HTMLElement {
                     buckets.get(time)[id] = Math.max(0, Number(row.change) * factor || 0);
                 }
             }
-            const flows = STAT_SOURCES.map(() => STAT_SINKS.map(() => 0)), raw = {};
-            for (const values of buckets.values()) {
+            const flows = STAT_SOURCES.map(() => STAT_SINKS.map(() => 0)), raw = {}, load = STAT_SINKS.findIndex(def => !def.key);
+            const rows = [...buckets].sort((a, b) => a[0] - b[0]).map(([t, values]) => {
                 const read = found => Array.isArray(found) ? found.reduce((sum, id) => sum + (values[id] ?? 0), 0) : 0;
                 for (const [id, value] of Object.entries(values)) raw[id] = (raw[id] ?? 0) + value;
-                const sources = sourceIds.map(read), sinks = sinkIds.map(read), load = STAT_SINKS.findIndex(def => !def.key);
+                return { t, src: sourceIds.map(read), snk: sinkIds.map(read) };
+            });
+            for (const { src: sources, snk: sinks } of spreadStalled(rows, load)) {
                 sinks[load] = Math.max(0, sources.reduce((a, b) => a + b, 0) - sinks.reduce((a, b, j) => a + (j === load ? 0 : b), 0));
                 allocateFlows(sources, sinks).forEach((row, i) => row.forEach((v, j) => { flows[i][j] += v; }));
             }
