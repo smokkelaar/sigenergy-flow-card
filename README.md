@@ -966,6 +966,7 @@ sigenergy_backend: sigenergy2mqtt
 | `stat_grid_export` | `sensor.sigen_0_grid_sensor_lifetime_export_energy`, fallback `sensor.sigen_0_si_total_exported_energy` |
 | `stat_evac_charge` | `sensor.sigen_0_si_total_ev_ac_charged_energy`, fallback `sensor.sigen_0_ac_charger_1_total_energy_consumed`, then `sensor.sigen_0_ac_charger_2_total_energy_consumed` |
 | `stat_evac_charge_2` | `ac_charger_total_energy_2` (with `split_ac_chargers`) |
+| `stat_home` | none |
 | `daily_battery_discharge_energy` | `sensor.sigen_0_daily_discharge_energy`, fallback `sensor.sigen_0_inverter_1_daily_discharge_energy` |
 | `solar_forecast_today` | the Energy dashboard's solar forecast: `sensor.energy_production_today` (Forecast.Solar) or `sensor.solcast_pv_forecast_forecast_today` (Solcast) |
 
@@ -1137,6 +1138,7 @@ Units:
 | `stat_grid_export` | `sensor.sigen_plant_total_exported_energy` | Energy statistics: the grid as a consumer |
 | `stat_evac_charge` | `sensor.sigen_plant_total_charged_energy_of_the_evac`, fallback `sensor.sigen_ac_charger_total_energy_consumed` | Energy statistics: the AC charger |
 | `stat_evac_charge_2` | `ac_charger_total_energy_2` | Energy statistics: the second AC charger, with `split_ac_chargers` |
+| `stat_home` | none | Energy statistics: the home's own consumption counter, without the EV chargers (e.g. an Enphase consumption meter). Set, it is LOAD, and what the sources supply beyond every consumer shows as **LOSSES**: the battery's and inverter's conversion losses. |
 | `weather` | `weather.forecast_home`, fallback `weather.home` | Weather icon and temperature at the top left of the scene. Hidden when the entity doesn't exist. Tap it to open the forecast. |
 
 An example for another brand:
