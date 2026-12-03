@@ -3548,7 +3548,8 @@ class SigenergyFlowCard extends HTMLElement {
                 for (const [id, value] of Object.entries(values)) raw[id] = (raw[id] ?? 0) + value;
                 return { t, src: sourceIds.map(read), snk: sinkIds.map(read) };
             });
-            const lumpy = new Set(STAT_SINKS.flatMap((def, j) => def.key?.startsWith('stat_evac_charge') ? [j] : []));
+            // The AC chargers' counters report in jumps; the home's own meter runs out of step with Sigenergy's counters.
+            const lumpy = new Set(STAT_SINKS.flatMap((def, j) => def.key?.startsWith('stat_evac_charge') || def.key === 'stat_home' ? [j] : []));
             for (const { src: sources, snk: sinks } of spreadStalled(rows, load, lumpy)) {
                 sinks[load] = Math.max(0, sources.reduce((a, b) => a + b, 0) - sinks.reduce((a, b, j) => a + (j === load ? 0 : b), 0));
                 allocateFlows(sources, sinks).forEach((row, i) => row.forEach((v, j) => { flows[i][j] += v; }));
