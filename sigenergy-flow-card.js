@@ -504,29 +504,32 @@ const allocateFlows = (sources, sinks) => {
     return flows;
 };
 
-// Some counters report in jumps: an EV charger's cloud counter can stand still for an hour while the car charges, then
-// add the whole hour's energy in one interval, more than that interval's supply. Such a jump ([rows] in time order, each
-// { t, src, snk }, [load] the residual consumer) is spread back over the intervals the counter stood still in, within
-// [window] ms, into what their supply leaves over; what doesn't fit there goes forward the same way. Totals are kept.
-const spreadStalled = (rows, load, window = 3 * 3600e3) => {
+// Some counters report in jumps: an EV charger's cloud counter (Easee's, for one) can stand still for an hour while the
+// car charges, then add the whole hour's energy in one interval, more than that interval's supply. In an interval
+// ([rows] in time order, each { t, src, snk }; [load] the residual consumer) whose consumers outrun its supply, the
+// consumers in [lumpy] (the AC chargers) and any counter that stood still the interval before give the excess back to
+// the nearest intervals, either side within [window] ms, as far as their supply leaves over. Totals are kept.
+const spreadStalled = (rows, load, lumpy = new Set(), window = 6 * 3600e3) => {
     const supply = r => r.src.reduce((a, b) => a + b, 0), demand = r => r.snk.reduce((a, b, j) => a + (j === load ? 0 : b), 0);
     rows.forEach((r, k) => {
         const excess = demand(r) - supply(r);
-        if (!(excess > 1e-6) || !k) return;
-        const stalled = r.snk.map((v, j) => j !== load && v > 0 && rows[k - 1].snk[j] === 0 ? j : -1).filter(j => j >= 0);
-        const total = stalled.reduce((a, j) => a + r.snk[j], 0);
-        for (const j of stalled) {
+        if (!(excess > 1e-6)) return;
+        const movers = r.snk.map((v, j) => j !== load && v > 0 && (lumpy.has(j) || (k && rows[k - 1].snk[j] === 0)) ? j : -1).filter(j => j >= 0);
+        const total = movers.reduce((a, j) => a + r.snk[j], 0);
+        for (const j of movers) {
             let move = Math.min(r.snk[j], excess * r.snk[j] / total);
-            for (const dir of [-1, 1])
-                for (let i = k + dir; move > 1e-6 && i >= 0 && i < rows.length && Math.abs(rows[i].t - r.t) <= window; i += dir) {
-                    if (dir < 0 && rows[i].snk[j] !== 0) break;
+            for (let d = 1; move > 1e-6 && d < rows.length; d++) {
+                const near = [k - d, k + d].filter(i => i >= 0 && i < rows.length && Math.abs(rows[i].t - r.t) <= window);
+                if (!near.length) break;
+                for (const i of near) {
                     const spare = supply(rows[i]) - demand(rows[i]);
-                    if (!(spare > 1e-6)) continue;
+                    if (!(spare > 1e-6) || !(move > 1e-6)) continue;
                     const m = Math.min(spare, move);
                     rows[i].snk[j] += m;
                     r.snk[j] -= m;
                     move -= m;
                 }
+            }
         }
     });
     return rows;
@@ -3524,7 +3527,8 @@ class SigenergyFlowCard extends HTMLElement {
                 for (const [id, value] of Object.entries(values)) raw[id] = (raw[id] ?? 0) + value;
                 return { t, src: sourceIds.map(read), snk: sinkIds.map(read) };
             });
-            for (const { src: sources, snk: sinks } of spreadStalled(rows, load)) {
+            const lumpy = new Set(STAT_SINKS.flatMap((def, j) => def.key?.startsWith('stat_evac_charge') ? [j] : []));
+            for (const { src: sources, snk: sinks } of spreadStalled(rows, load, lumpy)) {
                 sinks[load] = Math.max(0, sources.reduce((a, b) => a + b, 0) - sinks.reduce((a, b, j) => a + (j === load ? 0 : b), 0));
                 allocateFlows(sources, sinks).forEach((row, i) => row.forEach((v, j) => { flows[i][j] += v; }));
             }
