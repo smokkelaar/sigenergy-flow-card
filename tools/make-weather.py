@@ -12,10 +12,12 @@ weather) uses the card's empty garage, garage_<day|night>.png. Then, in weather/
     <condition>-garage.avif  the empty garage's inside, which hides the car (WEATHER_GARAGE's box in the card)
     <condition>-double.avif  the double garage's overlay (make-garage.py, DOUBLE_GARAGE's box)
     <condition>-car.avif     the photo's car in the car frame, for the double garage's new bay
+    <condition>-triple.avif  the triple garage's overlay (make-garage-triple.py, TRIPLE_GARAGE's box)
 
 and weather/preview.jpg (not committed), every condition as the card draws it: empty, with the car, and with the double garage.
 
     python3 tools/make-weather.py [condition ...]
+    python3 tools/make-weather.py --triple-only [condition ...]   # only <condition>-triple.avif
 """
 
 import argparse
@@ -36,13 +38,15 @@ def load(name):
     return module
 
 
-embed, car, garage = load('embed-artwork'), load('make-car'), load('make-garage')
+embed, car, garage, triple_garage = load('embed-artwork'), load('make-car'), load('make-garage'), load('make-garage-triple')
 ROOT = embed.ROOT
 ROWS = car.ROWS
 # The empty garage's patch, in the first photo's frame (left, top, right, bottom): GARAGE_BOX as far as the pillar.
 GARAGE = (embed.GARAGE_BOX[0], embed.GARAGE_BOX[1], 626, embed.GARAGE_BOX[2])
 # The double garage's overlay: DOUBLE_GARAGE's box in the card, in the first photo's frame.
 DOUBLE = (245, 68 - embed.EXTRA_TOP, 245 + 319, 68 - embed.EXTRA_TOP + 402)
+# The triple garage's overlay: TRIPLE_GARAGE's box in the card, in the first photo's frame.
+TRIPLE = (114, 68 - embed.EXTRA_TOP, 114 + 450, 68 - embed.EXTRA_TOP + 402)
 # The charger and its cable on the garage wall, and the wall around it its replacement is matched on.
 CHARGER, RING = car.CHARGER, 6
 # The band above the photo: its colour from the photo's top rows, smoothed across this many units.
@@ -130,6 +134,21 @@ def double(src, time, day):
     return overlay.crop(DOUBLE)
 
 
+def triple(src, time, day):
+    """make-garage-triple.py's overlay for [src] (the photo with its garage empty, ROWS rows), in TRIPLE's box."""
+    matrix = garage.transform()
+    image = triple_garage.roof(triple_garage.bays(src, time, matrix), src, day if time == 'night' else src, time, matrix)
+    diff = np.abs(np.asarray(image, np.int16) - np.asarray(src.convert('RGB'), np.int16)).max(2) > garage.DIFF
+    mask = Image.fromarray(diff.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1.5))
+    outside = np.asarray(mask).copy()
+    outside[TRIPLE[1]:TRIPLE[3], TRIPLE[0]:TRIPLE[2]] = 0
+    if outside.max() > 128:
+        print(f'  warning: the triple garage differs outside its box ({(outside > 128).sum()} pixels)')
+    overlay = image.convert('RGBA')
+    overlay.putalpha(mask)
+    return overlay.crop(TRIPLE)
+
+
 def artwork(name):
     """An overlay embedded in the card, with its box in the first photo's frame."""
     text = (ROOT / 'sigenergy-flow-card.js').read_text()
@@ -166,6 +185,7 @@ def save(image, path, quality):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('conditions', nargs='*', help='the conditions to make (all in images/weather by default)')
+    parser.add_argument('--triple-only', action='store_true', help='only make <condition>-triple.avif')
     args = parser.parse_args()
     sources = ROOT / 'images' / 'weather'
     out = ROOT / 'weather'
@@ -197,10 +217,18 @@ def main():
             patch, empty = embed.garage_mask(f'garage_{time}.png')
             patch, empty = patch[:ROWS], empty.crop((0, 0, embed.WIDTH, ROWS)).convert('RGBA')
         empty.putalpha(Image.fromarray(patch))
-        sizes = [save(extend(photo), out / f'{condition}.avif', embed.QUALITY),
-                 save(empty.crop(GARAGE), out / f'{condition}-garage.avif', embed.OVERLAY_QUALITY)]
+        sizes = [] if args.triple_only else [save(extend(photo), out / f'{condition}.avif', embed.QUALITY),
+                                             save(empty.crop(GARAGE), out / f'{condition}-garage.avif', embed.OVERLAY_QUALITY)]
         src = rows(photo).convert('RGBA')
         src.alpha_composite(empty)
+        if args.triple_only:
+            three = triple(src, time, day_garage)
+            print(f'  {condition}: {save(three, out / f"{condition}-triple.avif", embed.OVERLAY_QUALITY)} KB')
+            c = rows(photo).convert('RGBA')
+            c.alpha_composite(three, TRIPLE[:2])
+            previews.append((condition, [c.crop((60, 0, 1160, ROWS)).convert('RGB')]))
+            continue
+        sizes.append(save(triple(src, time, day_garage), out / f'{condition}-triple.avif', embed.OVERLAY_QUALITY))
         bay = double(src, time, day_garage)
         sizes.append(save(bay, out / f'{condition}-double.avif', embed.OVERLAY_QUALITY))
         scene = rows(photo).convert('RGBA')
@@ -221,7 +249,8 @@ def main():
         c.alpha_composite(charger, charger_at)
         previews.append((condition, [image.crop((200, 0, 1300, ROWS)).convert('RGB') for image in (a, b, c)]))
     w, h = 1100, ROWS
-    sheet = Image.new('RGB', (3 * w + 20, len(previews) * (h + 24)), 'white')
+    columns = max(len(images) for _, images in previews)
+    sheet = Image.new('RGB', (columns * w + 10 * (columns - 1), len(previews) * (h + 24)), 'white')
     draw = ImageDraw.Draw(sheet)
     for i, (condition, images) in enumerate(previews):
         draw.text((4, i * (h + 24) + 4), condition, fill='black')

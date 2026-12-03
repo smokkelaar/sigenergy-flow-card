@@ -28,20 +28,25 @@ const PHOTO = { width: 1676, height: 557, top: 56, bottom: 60, bleed: 100 };
 // Where a car_image goes, in ARTWORK's coordinates (tools/make-car.py's CAR_FRAME, 44 units lower).
 const CAR_FRAME = { at: [430, 242], size: [200, 192] };
 // The cars named by `car`, as <name>-day.avif and <name>-night.avif (listed in cars/cars.json).
-const CARS_URL = 'https://raw.githubusercontent.com/jyavenard/sigenergy-flow-card/refs/heads/main/cars/';
+const CARS_URL = 'https://raw.githubusercontent.com/smokkelaar/sigenergy-flow-card/refs/heads/main/cars/';
 // The double garage's overlays (tools/make-garage.py), from GitHub like the cars: the second bay and the lengthened roof
 // as double-<day|night>.avif, and the photo's own car, for the second bay, as car-<day|night>.avif.
-const GARAGE_URL = 'https://raw.githubusercontent.com/jyavenard/sigenergy-flow-card/refs/heads/main/garage/';
+const GARAGE_URL = 'https://raw.githubusercontent.com/smokkelaar/sigenergy-flow-card/refs/heads/main/garage/';
 // Where the double garage's overlay goes, in ARTWORK's coordinates, and the transform (an SVG matrix, in the same
 // coordinates) that moves a car from the existing bay into the new one.
 // Where the wallbox's white box is in its overlay, as fractions of the overlay's width and height.
 const WALLBOX = { left: .17, right: .955, top: .02, bottom: .433 };
 const DOUBLE_GARAGE = { at: [245, 68], size: [319, 402], car: [0.80792, -0.01126, 0, 0.89884, -67.32, 19.243] };
+// The triple garage's overlay (tools/make-garage-triple.py) as triple-<day|night>.avif, and the transform that moves a car
+// from the existing bay into the third bay, two along; its middle bay is the double garage's new bay (DOUBLE_GARAGE.car).
+const TRIPLE_GARAGE = { at: [114, 68], size: [450, 402], car3: [0.66633, -0.01858, 0, 0.81629, -130.257, 33.952] };
+// Escapes text for the markup it goes in.
+const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // The weather conditions with photos of their own (tools/make-weather.py), from GitHub: by day <condition>, at night
 // <condition>-night, each as <scene>.avif, the empty garage's patch <scene>-garage.avif (at WEATHER_GARAGE, in
 // ARTWORK's coordinates), the double garage's overlay <scene>-double.avif and the photo's car, for its new bay,
 // <scene>-car.avif.
-const WEATHER_URL = 'https://raw.githubusercontent.com/jyavenard/sigenergy-flow-card/refs/heads/main/weather/';
+const WEATHER_URL = 'https://raw.githubusercontent.com/smokkelaar/sigenergy-flow-card/refs/heads/main/weather/';
 const WEATHER_SCENES = new Set(['partlycloudy', 'cloudy', 'fog', 'rainy', 'pouring', 'lightning', 'lightning-rainy', 'hail', 'snowy', 'snowy-rainy', 'windy', 'windy-variant']);
 const WEATHER_GARAGE = { at: [425, 239], size: [201, 190] };
 // The two cars and their options: the AC charger's (the garage's, in the double garage's new bay) and the DC charger's
@@ -49,6 +54,8 @@ const WEATHER_GARAGE = { at: [425, 239], size: [201, 190] };
 const CARS = [
     { art: 'carArt', car: 'car', image: 'car_image', night: 'car_image_night', shown: 'car_shown', charging: 'car_charging' },
     { art: 'carArt2', car: 'car_2', image: 'car_image_2', night: 'car_image_night_2', shown: 'car_shown_2', charging: 'car_charging_2' },
+    // With the triple garage: the DC charger's, in the existing bay (the AC chargers' take the new ones).
+    { art: 'carArt3', car: 'car_3', image: 'car_image_3', night: 'car_image_night_3', shown: 'car_shown_3', charging: 'car_charging_3' },
 ];
 // Where the top and bottom fades (which keep the readings legible) end and start.
 const FADE = { topEnd: 140, bottomStart: 533 };
@@ -118,6 +125,7 @@ const DEFAULT_ENTITIES = {
     // With the double garage, the second car shows in the new bay while the DC charger has power, or while this reads on,
     // charging or more than 0.
     car_charging_2: [],
+    car_charging_3: [],
     // The plant's EVDC counters cover every inverter but are disabled by default; the first inverter's DC charger
     // totals are enabled.
     dc_charger_lifetime_charged_energy: ['sensor.sigen_plant_total_charged_energy_of_the_evdc', 'sensor.sigen_inverter_dc_charger_total_charging_capacity', 'sensor.sigen_inverter_dc_charger_total_charging_energy'],
@@ -194,6 +202,7 @@ const SIGENERGY2MQTT_ENTITIES = {
     dc_charger_limit: ['number.sigen_0_dc_charger_1_max_charging_power_limit'],
     car_charging: [],
     car_charging_2: [],
+    car_charging_3: [],
     dc_charger_lifetime_charged_energy: ['sensor.sigen_0_evdc_total_charge_energy', 'sensor.sigen_0_si_evdc_total_charge_energy', 'sensor.sigen_0_dc_charger_1_total_charging_capacity'],
     dc_charger_lifetime_discharged_energy: ['sensor.sigen_0_evdc_total_discharge_energy', 'sensor.sigen_0_si_evdc_total_discharge_energy', 'sensor.sigen_0_dc_charger_1_total_discharging_capacity'],
     // plant_pv_power is the Sigenergy PV alone; total_pv_power, total_daily_pv_energy and lifetime_pv_energy add the
@@ -591,7 +600,9 @@ class SigenergyFlowCard extends HTMLElement {
         const backend = config.sigenergy_backend ?? 'sigenergy_local_modbus';
         if (!Object.hasOwn(BACKENDS, backend)) throw new Error(`Unknown sigenergy_backend "${backend}". Valid values: ${Object.keys(BACKENDS).join(', ')}`);
         if (config.theme !== undefined && !['auto', 'light', 'dark'].includes(config.theme)) throw new Error(`Unknown theme "${config.theme}". Valid values: auto, light, dark`);
-        if (config.garage !== undefined && !['auto', 'single', 'double'].includes(config.garage)) throw new Error(`Unknown garage "${config.garage}". Valid values: auto, single, double`);
+        if (config.garage !== undefined && !['auto', 'single', 'double', 'triple'].includes(config.garage)) throw new Error(`Unknown garage "${config.garage}". Valid values: auto, single, double, triple`);
+        for (const key of ['ac_charger_name', 'ac_charger_name_2', 'dc_charger_name'])
+            if (config[key] !== undefined && config[key] !== null && typeof config[key] !== 'string') throw new Error(`${key} must be text`);
         for (const keys of CARS) {
             const shown = config[keys.shown], car = config[keys.car];
             if (shown !== undefined && !['auto', true, false].includes(shown) && !/^(binary_sensor|device_tracker)\.[a-z0-9_]+$/.test(shown))
@@ -644,6 +655,13 @@ class SigenergyFlowCard extends HTMLElement {
             car_2: null,
             car_image_2: null,
             car_image_night_2: null,
+            car_shown_3: 'auto',
+            car_3: null,
+            car_image_3: null,
+            car_image_night_3: null,
+            ac_charger_name: null,
+            ac_charger_name_2: null,
+            dc_charger_name: null,
             grid_phases: null,
             title: 'Sigenergy',
             name: 'My Home',
@@ -730,17 +748,21 @@ class SigenergyFlowCard extends HTMLElement {
           <image class="photo" href="${ARTWORK['house_day.png'].href}" x="0" y="${-PHOTO.bleed}" width="${SCENE.width}" height="${SCENE.height + 2 * PHOTO.bleed}" preserveAspectRatio="none"/>
           <image id="garageArt" display="none" href="${ARTWORK['garage_day.png'].href}" x="${ARTWORK['garage_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['garage_day.png'].at[1]}" width="${ARTWORK['garage_day.png'].size[0]}" height="${ARTWORK['garage_day.png'].size[1]}" preserveAspectRatio="none"/>
           <image id="doubleArt" display="none" x="${DOUBLE_GARAGE.at[0]}" y="${PHOTO.top + DOUBLE_GARAGE.at[1]}" width="${DOUBLE_GARAGE.size[0]}" height="${DOUBLE_GARAGE.size[1]}" preserveAspectRatio="none"/>
+          <image id="tripleArt" display="none" x="${TRIPLE_GARAGE.at[0]}" y="${PHOTO.top + TRIPLE_GARAGE.at[1]}" width="${TRIPLE_GARAGE.size[0]}" height="${TRIPLE_GARAGE.size[1]}" preserveAspectRatio="none"/>
           <image id="carArt" display="none" x="${CAR_FRAME.at[0]}" y="${PHOTO.top + CAR_FRAME.at[1]}" width="${CAR_FRAME.size[0]}" height="${CAR_FRAME.size[1]}" preserveAspectRatio="none"/>
+          <image id="carArt3" display="none" x="${CAR_FRAME.at[0]}" y="${PHOTO.top + CAR_FRAME.at[1]}" width="${CAR_FRAME.size[0]}" height="${CAR_FRAME.size[1]}" preserveAspectRatio="none" transform="translate(0 ${PHOTO.top}) matrix(${TRIPLE_GARAGE.car3.join(' ')}) translate(0 ${-PHOTO.top})"/>
           <image id="carArt2" display="none" x="${CAR_FRAME.at[0]}" y="${PHOTO.top + CAR_FRAME.at[1]}" width="${CAR_FRAME.size[0]}" height="${CAR_FRAME.size[1]}" preserveAspectRatio="none" transform="translate(0 ${PHOTO.top}) matrix(${DOUBLE_GARAGE.car.join(' ')}) translate(0 ${-PHOTO.top})"/>
           <image id="chargerArt" display="none" href="${ARTWORK['charger_day.png'].href}" x="${ARTWORK['charger_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['charger_day.png'].at[1]}" width="${ARTWORK['charger_day.png'].size[0]}" height="${ARTWORK['charger_day.png'].size[1]}" preserveAspectRatio="none"/>
           <image id="ledArt" class="led" display="none" href="${ARTWORK['charger_day.png'].href}" x="${ARTWORK['charger_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['charger_day.png'].at[1]}" width="${ARTWORK['charger_day.png'].size[0]}" height="${ARTWORK['charger_day.png'].size[1]}" preserveAspectRatio="none"/>
           <image id="chargerArt2" display="none" href="${ARTWORK['charger_day.png'].href}" x="${ARTWORK['charger_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['charger_day.png'].at[1]}" width="${ARTWORK['charger_day.png'].size[0]}" height="${ARTWORK['charger_day.png'].size[1]}" preserveAspectRatio="none" transform="translate(0 ${PHOTO.top}) matrix(${DOUBLE_GARAGE.car.join(' ')}) translate(0 ${-PHOTO.top})"/>
           <image id="ledArt2" class="led" display="none" href="${ARTWORK['charger_day.png'].href}" x="${ARTWORK['charger_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['charger_day.png'].at[1]}" width="${ARTWORK['charger_day.png'].size[0]}" height="${ARTWORK['charger_day.png'].size[1]}" preserveAspectRatio="none" transform="translate(0 ${PHOTO.top}) matrix(${DOUBLE_GARAGE.car.join(' ')}) translate(0 ${-PHOTO.top})"/>
+          <image id="chargerArt3" display="none" href="${ARTWORK['charger_day.png'].href}" x="${ARTWORK['charger_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['charger_day.png'].at[1]}" width="${ARTWORK['charger_day.png'].size[0]}" height="${ARTWORK['charger_day.png'].size[1]}" preserveAspectRatio="none" transform="translate(0 ${PHOTO.top}) matrix(${TRIPLE_GARAGE.car3.join(' ')}) translate(0 ${-PHOTO.top})"/>
+          <image id="ledArt3" class="led" display="none" href="${ARTWORK['charger_day.png'].href}" x="${ARTWORK['charger_day.png'].at[0]}" y="${PHOTO.top + ARTWORK['charger_day.png'].at[1]}" width="${ARTWORK['charger_day.png'].size[0]}" height="${ARTWORK['charger_day.png'].size[1]}" preserveAspectRatio="none" transform="translate(0 ${PHOTO.top}) matrix(${TRIPLE_GARAGE.car3.join(' ')}) translate(0 ${-PHOTO.top})"/>
           <rect x="0" y="${-PHOTO.bleed}" width="${PHOTO.width}" height="${PHOTO.bleed + FADE.topEnd}" class="fadeRect" fill="url(#fadeTop)"/>
           <rect x="0" y="${FADE.bottomStart}" width="${PHOTO.width}" height="${SCENE.height - FADE.bottomStart + PHOTO.bleed}" class="fadeRect" fill="url(#fadeBottom)"/>
           <rect x="0" y="${-PHOTO.bleed}" width="520" height="${SCENE.height + 2 * PHOTO.bleed}" fill="url(#fadeLeft)"/>
           ${LEADERS.map((d, i) => battery || i !== 2 ? `<path${i === 3 ? ' id="gridLeader"' : ''} class="leader${i >= 2 ? ' lowerLeader' : ''}" data-d="${d}" d="${d}"/>` : '').join('')}
-          <path id="chargerLeader" class="leader" display="none"/><path id="chargerLeader2" class="leader" display="none"/>
+          <path id="chargerLeader" class="leader" display="none"/><path id="chargerLeader2" class="leader" display="none"/><path id="chargerLeader3" class="leader" display="none"/>
           ${flows}
           ${battery ? `<rect id="modulesHit" class="hit" x="${SIGENSTOR.at[0]}" y="${SIGENSTOR.at[1]}" width="${SIGENSTOR.size[0]}" height="${SIGENSTOR.size[1]}" rx="6" role="button" tabindex="0" aria-label="Show the battery modules" display="none"><title>Show the battery modules</title></rect>` : ''}
         </svg>
@@ -753,8 +775,8 @@ class SigenergyFlowCard extends HTMLElement {
         </div>
         <div class="sidecol" id="chargers">
           <div class="node" id="acNode"><strong id="ac">—</strong><small id="acName">AC CHARGER</small><em id="acSoc"></em><em id="acTotal"></em></div>
-          <div class="node" id="ac2Node" hidden><strong id="ac2">—</strong><small>AC CHARGER 2</small><em id="ac2Soc"></em><em id="ac2Total"></em></div>
-          <div class="node" id="dcNode"><button id="dcButton" title="Adjust DC charging power limit"><strong id="dc">—</strong><small>DC CHARGER<span id="dcGear"> ⚙</span></small><em id="dcSoc"></em><em id="dcLifetime" class="lifetime stack"></em></button></div>
+          <div class="node" id="ac2Node" hidden><strong id="ac2">—</strong><small id="ac2Name">AC CHARGER 2</small><em id="ac2Soc"></em><em id="ac2Total"></em></div>
+          <div class="node" id="dcNode"><button id="dcButton" title="Adjust DC charging power limit"><strong id="dc">—</strong><small><span id="dcName">DC CHARGER</span><span id="dcGear"> ⚙</span></small><em id="dcSoc"></em><em id="dcLifetime" class="lifetime stack"></em></button></div>
         </div>
       </div></section>`;
         const batteryLevel = `<button class="link" id="socLevel"><strong id="socLarge">—</strong><div class="socbar"><div class="socfill" id="socFill"></div></div></button><button class="link muted" id="capacity" title="Show stored energy today"><span id="capacityText"></span></button>`;
@@ -989,7 +1011,7 @@ class SigenergyFlowCard extends HTMLElement {
         // An image that doesn't load (a misspelt or removed car, or GitHub out of reach) is left out: a car leaves the
         // built-in one, the double garage the single one.
         this._failed ??= new Set();
-        for (const id of ['carArt', 'carArt2', 'doubleArt'])
+        for (const id of ['carArt', 'carArt2', 'carArt3', 'doubleArt', 'tripleArt'])
             this._id(id)?.addEventListener('error', event => {
                 const href = event.target.getAttribute('href');
                 if (!href || this._failed.has(href)) return;
@@ -999,10 +1021,11 @@ class SigenergyFlowCard extends HTMLElement {
             });
         // The double garage shows once its overlay has loaded, so the new bay's car never stands in the trees.
         this._loaded ??= new Set();
-        this._id('doubleArt')?.addEventListener('load', event => {
-            this._loaded.add(event.target.getAttribute('href'));
-            this._showCars();
-        });
+        for (const id of ['doubleArt', 'tripleArt'])
+            this._id(id)?.addEventListener('load', event => {
+                this._loaded.add(event.target.getAttribute('href'));
+                this._showCars();
+            });
         this._loadRows = new Map();
         this._loadsEmpty = null;
         this._modulesKey = null;
@@ -1120,8 +1143,8 @@ class SigenergyFlowCard extends HTMLElement {
     // with a single charger the line must also stop short of the charger on the garage wall.
     _stackLifetime(narrow, scale) {
         const art = ARTWORK['charger_day.png'], single = this._singleCharger();
-        const double = this._id('plane').classList.contains('double');
-        const room = narrow ? 230 : double ? (READINGS.lower.left - READINGS.chargers[0]) / 2 - 40 : single ? art.at[0] - READINGS.chargers[0] - 8 : 420;
+        const double = this._id('plane').classList.contains('double'), triple = this._id('plane').classList.contains('triple');
+        const room = narrow ? 230 : triple ? (READINGS.lower.left - READINGS.chargers[0]) / 3 - 40 : double ? (READINGS.lower.left - READINGS.chargers[0]) / 2 - 40 : single ? art.at[0] - READINGS.chargers[0] - 8 : 420;
         const el = this._id('dcLifetime');
         el.classList.remove('stack');
         el.style.whiteSpace = 'nowrap';
@@ -1147,9 +1170,10 @@ class SigenergyFlowCard extends HTMLElement {
         return nodes.length ? row : null;
     }
     // A wallbox's white box in scene units (its bottom-left corner [x, foot], its edges, and the height [side] a leader
-    // leaves it at): the existing bay's, or with [bay] the double garage's new bay's.
+    // leaves it at): the existing bay's, or with [bay] the double garage's new bay's (1 or true) or the triple garage's
+    // third bay's (2).
     _wallbox(bay) {
-        const art = ARTWORK['charger_day.png'], [a, b, c, d, e, f] = DOUBLE_GARAGE.car;
+        const art = ARTWORK['charger_day.png'], [a, b, c, d, e, f] = bay === 2 ? TRIPLE_GARAGE.car3 : DOUBLE_GARAGE.car;
         const at = (u, v) => {
             const x = art.at[0] + art.size[0] * u, y = art.at[1] + art.size[1] * v;
             return bay ? [a * x + c * y + e, PHOTO.top + b * x + d * y + f] : [x, PHOTO.top + y];
@@ -1160,8 +1184,8 @@ class SigenergyFlowCard extends HTMLElement {
     // Where each reading starts in the row (scene units): as close as it fits to the line down from its wallbox's corner (the
     // new bay's for the first with the double garage, else the existing bay's; a reading without one follows the one
     // before), clear of the others and as far from SigenStor's leader as each label is from its own line, from [base]; null when they don't fit.
-    _rowLayout({ widths, gap }, base, double) {
-        const targets = (double ? [this._wallbox(true), this._wallbox(false)] : [this._wallbox(false)]).map(box => box.x);
+    _rowLayout({ widths, gap }, base, double, triple = false) {
+        const targets = (triple ? [this._wallbox(2), this._wallbox(1), this._wallbox(0)] : double ? [this._wallbox(true), this._wallbox(false)] : [this._wallbox(false)]).map(box => box.x);
         const limit = READINGS.lower.left - 24, xs = [];
         widths.forEach((w, i) => xs.push(targets[i] ?? xs[i - 1] + widths[i - 1] + gap));
         for (let i = xs.length - 1; i >= 0; i--) xs[i] = Math.min(xs[i], (i === xs.length - 1 ? limit : xs[i + 1] - gap) - widths[i]);
@@ -1216,9 +1240,10 @@ class SigenergyFlowCard extends HTMLElement {
         plane.classList.toggle('compact', scale < .6);
         plane.classList.toggle('narrow', narrow);
         // The double garage needs the scene to show its new bay at this size: otherwise the single garage, as without it.
-        const fits = !narrow && centre - visible / 2 <= DOUBLE_GARAGE.at[0];
-        if (fits !== this._doubleFits) {
+        const fits = !narrow && centre - visible / 2 <= DOUBLE_GARAGE.at[0], tripleFits = !narrow && centre - visible / 2 <= TRIPLE_GARAGE.at[0];
+        if (fits !== this._doubleFits || tripleFits !== this._tripleFits) {
             this._doubleFits = fits;
+            this._tripleFits = tripleFits;
             this._showCars();
         }
         const chargers = this._id('chargers');
@@ -1233,7 +1258,7 @@ class SigenergyFlowCard extends HTMLElement {
         // The charger readings join the row, their tops level with SigenStor's, when their longest form fits above the
         // scene's bottom edge; the row rises for it by up to [lower.rise].
         const rowLeft = `${(READINGS.chargers[narrow ? 1 : 0] / SCENE.width * 100).toFixed(3)}%`;
-        const row = this._chargersInRow(rowLeft, scale), xs = row && this._rowLayout(row, READINGS.chargers[narrow ? 1 : 0], double);
+        const row = this._chargersInRow(rowLeft, scale), xs = row && this._rowLayout(row, READINGS.chargers[narrow ? 1 : 0], double, plane.classList.contains('triple'));
         const tall = Math.max(lower.offsetHeight, (row?.height ?? 0) * scale);
         const rowDrop = !xs ? 0 : Math.min(narrow || spare <= 0 ? 0 : Math.max(0, READINGS.lower.start * scale - lower.offsetTop), limit - lower.offsetTop - tall);
         const inRow = !!xs && rowDrop >= -READINGS.lower.rise * scale;
@@ -1264,7 +1289,10 @@ class SigenergyFlowCard extends HTMLElement {
         const end = this._rowEnds && scale > 0 ? Math.max(...this._rowEnds, ...nodes.map(node => (node.getBoundingClientRect().bottom - origin.top) / scale)) : null;
         if (end !== null) for (const leader of this.root.querySelectorAll('.lowerLeader')) leader.setAttribute('d', leader.dataset.d.replace(/V([\d.]+)/, `V${end.toFixed(1)}`));
         for (const node of chargers.children) node.classList.remove('led-by');
-        for (const [id, art, bay, node] of [['chargerLeader', 'chargerArt', false, nodes[double ? 1 : 0]], ['chargerLeader2', 'chargerArt2', true, double ? nodes[0] : null]]) {
+        const triple = plane.classList.contains('triple');
+        const leaders = triple ? [['chargerLeader', 'chargerArt', 0, nodes[2]], ['chargerLeader2', 'chargerArt2', 1, nodes[1]], ['chargerLeader3', 'chargerArt3', 2, nodes[0]]]
+            : [['chargerLeader', 'chargerArt', false, nodes[double ? 1 : 0]], ['chargerLeader2', 'chargerArt2', true, double ? nodes[0] : null], ['chargerLeader3', 'chargerArt3', 2, null]];
+        for (const [id, art, bay, node] of leaders) {
             const leader = this._id(id), shown = !!node && scale > 0 && this._id(art).getAttribute('display') === 'inline';
             leader.setAttribute('display', shown ? 'inline' : 'none');
             if (!shown) continue;
@@ -1315,36 +1343,51 @@ class SigenergyFlowCard extends HTMLElement {
         if (!wanted || !this._id('carArt')) return;
         const day = this._isDay(), time = day ? 'day' : 'night', ok = href => href && !this._failed.has(href);
         const scene = this._scene, garage = !this._doubleGarage ? null : scene ? `${WEATHER_URL}${scene}-double.avif` : `${GARAGE_URL}double-${time}.avif`;
-        // Only fetched once it fits, so a phone, which always shows the single garage, never loads it.
-        const double = this._doubleFits && ok(garage) && this._loaded.has(garage);
-        // The double garage has the second charger's car (AC or DC) in the existing bay and the AC charger's in the new one.
-        const right = double ? (wanted[1] ? 1 : null) : wanted[0] ? 0 : wanted[1] ? 1 : null;
-        const left = double && wanted[0] ? 0 : null;
+        const threeBays = !this._tripleGarage ? null : scene ? `${WEATHER_URL}${scene}-triple.avif` : `${GARAGE_URL}triple-${time}.avif`;
+        // Only fetched once it fits, so a phone, which always shows the single garage, never loads it. The triple garage
+        // gives way to the double one where it doesn't fit (or hasn't loaded).
+        const triple = this._tripleFits && ok(threeBays) && this._loaded.has(threeBays);
+        const double = !triple && this._doubleFits && ok(garage) && this._loaded.has(garage);
+        // The double garage has the second charger's car (AC or DC) in the existing bay and the AC charger's in the new one;
+        // the triple garage the DC charger's in the existing bay, the second AC charger's in the middle one and the first
+        // AC charger's in the third.
+        const right = triple ? (wanted[2] ? 2 : null) : double ? (wanted[1] ? 1 : null) : wanted[0] ? 0 : wanted[1] ? 1 : null;
+        const middle = triple ? (wanted[1] ? 1 : null) : double && wanted[0] ? 0 : null;
+        const left = triple && wanted[0] ? 0 : null;
         const draw = (id, href, shown) => {
             const art = this._id(id);
             if (href && art.getAttribute('href') !== href) art.setAttribute('href', href);
             art.setAttribute('display', shown ? 'inline' : 'none');
         };
-        draw('doubleArt', this._doubleFits ? garage : null, double);
+        draw('doubleArt', this._doubleFits && !triple ? garage : null, double);
+        draw('tripleArt', this._tripleFits ? threeBays : null, triple);
         const own = right === null ? null : this._carHref(right, day);
         draw('carArt', own, right !== null && ok(own));
         this._id('garageArt').setAttribute('display', right !== null && !ok(own) ? 'none' : 'inline');
-        let second = left === null ? null : this._carHref(left, day);
-        if (left !== null && !ok(second)) second = [scene && `${WEATHER_URL}${scene}-car.avif`, `${GARAGE_URL}car-${time}.avif`].find(ok);
-        draw('carArt2', second, left !== null && ok(second));
-        // The wallbox on the garage wall: with the double garage, the existing bay's is the second charger's and the new
-        // bay's the AC charger's. Its cable runs to the bay's car while that car is plugged in.
-        const { ac, ac2, dc } = this._chargers ?? {}, plugged = this._plugged ?? [];
+        // A car in a new bay without an image of its own is a copy of the photo's car.
+        const copy = i => {
+            let href = i === null ? null : this._carHref(i, day);
+            if (i !== null && !ok(href)) href = [scene && `${WEATHER_URL}${scene}-car.avif`, `${GARAGE_URL}car-${time}.avif`].find(ok);
+            return href;
+        };
+        const second = copy(middle), third = copy(left);
+        draw('carArt2', second, middle !== null && ok(second));
+        draw('carArt3', third, left !== null && ok(third));
+        // The wallbox on each bay's wall. Its cable runs to the bay's car while that car is plugged in.
+        const { ac, ac2, dc } = this._chargers ?? {}, plugged = this._plugged ?? [], now = this._chargingNow ?? [];
         this._chargerArt('chargerArt', right !== null && plugged[right], time);
-        this._chargerArt('chargerArt2', left !== null && plugged[left], time);
-        this._id('chargerArt').setAttribute('display', double ? (ac2 || dc ? 'inline' : 'none') : ac || dc ? 'inline' : 'none');
-        this._id('chargerArt2').setAttribute('display', double && ac ? 'inline' : 'none');
-        const now = this._chargingNow ?? [];
-        this._ledArt('ledArt', this._id('chargerArt').getAttribute('display') === 'inline' && right !== null && plugged[right] && now[right], time);
-        this._ledArt('ledArt2', this._id('chargerArt2').getAttribute('display') === 'inline' && left !== null && plugged[left] && now[left], time);
+        this._chargerArt('chargerArt2', middle !== null && plugged[middle], time);
+        this._chargerArt('chargerArt3', left !== null && plugged[left], time);
+        this._id('chargerArt').setAttribute('display', (triple ? dc : double ? ac2 || dc : ac || dc) ? 'inline' : 'none');
+        this._id('chargerArt2').setAttribute('display', (triple ? ac2 : double && ac) ? 'inline' : 'none');
+        this._id('chargerArt3').setAttribute('display', triple && ac ? 'inline' : 'none');
+        for (const [led, art, bay] of [['ledArt', 'chargerArt', right], ['ledArt2', 'chargerArt2', middle], ['ledArt3', 'chargerArt3', left]])
+            this._ledArt(led, this._id(art).getAttribute('display') === 'inline' && bay !== null && plugged[bay] && now[bay], time);
         // The charger readings move with it: the scene is laid out again.
-        if (this._id('plane').classList.contains('double') !== double) {
-            this._id('plane').classList.toggle('double', double);
+        const plane = this._id('plane');
+        if (plane.classList.contains('double') !== (double || triple) || plane.classList.contains('triple') !== triple) {
+            plane.classList.toggle('double', double || triple);
+            plane.classList.toggle('triple', triple);
             this._fitScene();
         }
         this._chargerLeaders();
@@ -1940,9 +1983,11 @@ class SigenergyFlowCard extends HTMLElement {
     _evac2Sources() {
         return this._splitEvac() ? [this._evac2Counter()] : [];
     }
-    // A statistics node's or bar's name: EVAC reads EVAC 1 beside EVAC 2.
+    // A statistics node's or bar's name: EVAC reads EVAC 1 beside EVAC 2, or the AC chargers' names when set.
     _statName(name) {
-        return this._splitEvac() && (name === 'EVAC' || name === 'EVAC Charged') ? name.replace('EVAC', 'EVAC 1') : name;
+        if (!this._splitEvac()) return name;
+        const [first, second] = [this.config.ac_charger_name || 'EVAC 1', this.config.ac_charger_name_2 || 'EVAC 2'];
+        return { EVAC: first, 'EVAC Charged': `${first} Charged`, 'EVAC 2': second, 'EVAC 2 Charged': `${second} Charged` }[name] ?? name;
     }
     // The solar total of [key], in kW or kWh; null without its own entity's value.
     _pvTotal(key, thirdKey) {
@@ -2771,7 +2816,10 @@ class SigenergyFlowCard extends HTMLElement {
         this._id('acNode').hidden = !hasAc;
         this._id('ac2Node').hidden = !hasAc2;
         this._id('dcNode').hidden = !hasDc;
-        this._text('acName', hasAc2 ? 'AC CHARGER 1' : 'AC CHARGER');
+        // ac_charger_name, ac_charger_name_2 and dc_charger_name rename the chargers' readings.
+        this._text('acName', this.config.ac_charger_name || (hasAc2 ? 'AC CHARGER 1' : 'AC CHARGER'));
+        this._text('ac2Name', this.config.ac_charger_name_2 || 'AC CHARGER 2');
+        this._text('dcName', this.config.dc_charger_name || 'DC CHARGER');
         this._chargers = { ac: hasAc, ac2: hasAc2, dc: hasDc };
         // With car_shown: auto, the garage patch hides the car unless a vehicle is connected to the AC charger, a charger
         // has power (either way for DC: the car may supply the house) or car_charging says so. With the double garage, the
@@ -2790,20 +2838,35 @@ class SigenergyFlowCard extends HTMLElement {
           // The DC charger reads the vehicle's SOC for as long as its gun is in, charging or not (0 without a vehicle).
           , dcCar = hasDc && (DC_CONNECTED.has(dcStateKey(reads('dc_charger_state'))) || Math.abs(dc ?? 0) > 0.025 || n(e('dc_charger_vehicle_soc')) > 0)
           , car2 = hasAc2 ? AC_CONNECTED.has(reads('ac_charger_state_2')) || ac2 > 0.025 : dcCar
-          , { garage } = this.config, double = garage === 'double' || (garage === 'auto' && hasAc && (hasAc2 || hasDc));
-        // `garage: auto` is the double garage while there are two chargers, a bay for each one's car.
-        this._doubleGarage = double;
-        this._carWanted = [
-            forced('car_shown') ?? (acCar || (!double && car2) || charging('car_charging')),
-            double && (forced('car_shown_2') ?? (car2 || charging('car_charging_2'))),
-        ];
-        // Each car's charger shows its cable plugged in while the vehicle is connected or charging, if the car is shown.
-        this._plugged = [acCar || (!double && car2) || charging('car_charging'), double && (car2 || charging('car_charging_2'))];
+          , { garage } = this.config
+          // `garage: auto` is the triple garage with two AC chargers and a DC charger, else the double garage while there are
+          // two chargers: a bay for each one's car. The triple garage falls back to the double one where it doesn't fit.
+          , triple = garage === 'triple' || (garage === 'auto' && hasAc && hasAc2 && hasDc)
+          , double = !triple && (garage === 'double' || (garage === 'auto' && hasAc && (hasAc2 || hasDc)));
+        this._doubleGarage = double || triple;
+        this._tripleGarage = triple;
         // Its light glows, pulsing, while the charger has power (either way for DC) or reads Charging (or Discharging).
         const acOn = ac > 0.025 || reads('ac_charger_state') === 'charging'
-          , on2 = hasAc2 ? ac2 > 0.025 || reads('ac_charger_state_2') === 'charging'
-              : hasDc && (Math.abs(dc ?? 0) > 0.025 || ['charging', 'discharging'].includes(dcStateKey(reads('dc_charger_state'))));
-        this._chargingNow = [acOn || (!double && on2), double && on2];
+          , dcOn = hasDc && (Math.abs(dc ?? 0) > 0.025 || ['charging', 'discharging'].includes(dcStateKey(reads('dc_charger_state'))))
+          , on2 = hasAc2 ? ac2 > 0.025 || reads('ac_charger_state_2') === 'charging' : dcOn;
+        if (triple) {
+            // A car for each charger: the first AC charger's, the second's, and the DC charger's (car_shown_3, car_charging_3).
+            this._carWanted = [
+                forced('car_shown') ?? (acCar || charging('car_charging')),
+                forced('car_shown_2') ?? (car2 || charging('car_charging_2')),
+                forced('car_shown_3') ?? (dcCar || charging('car_charging_3')),
+            ];
+            this._plugged = [acCar || charging('car_charging'), car2 || charging('car_charging_2'), dcCar || charging('car_charging_3')];
+            this._chargingNow = [acOn, on2, dcOn];
+        } else {
+            this._carWanted = [
+                forced('car_shown') ?? (acCar || (!double && car2) || charging('car_charging')),
+                double && (forced('car_shown_2') ?? (car2 || charging('car_charging_2'))),
+            ];
+            // Each car's charger shows its cable plugged in while the vehicle is connected or charging, if the car is shown.
+            this._plugged = [acCar || (!double && car2) || charging('car_charging'), double && (car2 || charging('car_charging_2'))];
+            this._chargingNow = [acOn || (!double && on2), double && on2];
+        }
         this._showCars();
         const grid = imp === null && exp === null ? null : (imp ?? 0) - (exp ?? 0);
         this._text('pv', this._power(pv));
@@ -3462,7 +3525,8 @@ class SigenergyFlowCard extends HTMLElement {
         const { flows } = stat;
         if (!flows) return clear();
         const total = (list, i) => list === STAT_SOURCES ? flows[i].reduce((a, b) => a + b, 0) : flows.reduce((a, row) => a + row[i], 0);
-        const nodes = (list, ids) => list.map((def, i) => ({ ...def, name: this._statName(def.name), caption: this._statName(def.caption), i, total: total(list, i), shown: !!ids[i] }))
+        // The names go into markup: an AC charger's name comes from the config.
+        const nodes = (list, ids) => list.map((def, i) => ({ ...def, name: escapeHtml(this._statName(def.name)), caption: escapeHtml(this._statName(def.caption)), i, total: total(list, i), shown: !!ids[i] }))
             .filter(node => node.shown);
         const left = nodes(STAT_SOURCES, stat.sourceIds), right = nodes(STAT_SINKS, stat.sinkIds);
         const sum = list => list.reduce((a, node) => a + node.total, 0);
