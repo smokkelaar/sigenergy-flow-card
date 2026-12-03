@@ -144,6 +144,8 @@ const DEFAULT_ENTITIES = {
     stat_grid_import: ['sensor.sigen_plant_total_imported_energy'],
     stat_grid_export: ['sensor.sigen_plant_total_exported_energy'],
     stat_evac_charge: ['sensor.sigen_plant_total_charged_energy_of_the_evac', 'sensor.sigen_ac_charger_total_energy_consumed'],
+    // With split_ac_chargers, the second AC charger's own lifetime counter; left empty, ac_charger_total_energy_2's.
+    stat_evac_charge_2: [],
     daily_battery_discharge_energy: ['sensor.sigen_plant_daily_battery_discharge_energy', 'sensor.sigen_inverter_daily_discharge_energy'],
     // Today's solar forecast for all PV, in energy: Forecast.Solar's estimated energy production today, or Solcast's
     // forecast today. The one on the forecast the Energy dashboard uses comes first (_forecastToday).
@@ -216,6 +218,7 @@ const SIGENERGY2MQTT_ENTITIES = {
     stat_grid_import: ['sensor.sigen_0_grid_sensor_lifetime_import_energy', 'sensor.sigen_0_si_total_imported_energy'],
     stat_grid_export: ['sensor.sigen_0_grid_sensor_lifetime_export_energy', 'sensor.sigen_0_si_total_exported_energy'],
     stat_evac_charge: ['sensor.sigen_0_si_total_ev_ac_charged_energy', 'sensor.sigen_0_ac_charger_1_total_energy_consumed', 'sensor.sigen_0_ac_charger_2_total_energy_consumed'],
+    stat_evac_charge_2: [],
     daily_battery_discharge_energy: ['sensor.sigen_0_daily_discharge_energy', 'sensor.sigen_0_inverter_1_daily_discharge_energy'],
     solar_forecast_today: DEFAULT_ENTITIES.solar_forecast_today,
     weather: DEFAULT_ENTITIES.weather,
@@ -344,7 +347,7 @@ const STYLES = {
         'node-fg': '#edf3f6', 'node-sub': '#d0dade', 'node-em': '#a5ecd9', 'node-shadow': '0 1px 2px #000,0 2px 10px #000c', 'leader': 'rgba(225,234,236,.55)',
         'wire-on': 'rgba(99,214,193,.85)', 'comet': '#8ff5e1',
         'c-solar': '#ead66c', 'c-battery': '#69d4d1', 'c-grid': '#8d8bff', 'c-ac': '#efa66a', 'c-dc': '#c28aff', 'c-home': '#c7d8df',
-        'sk-evdc': '#f0b44c', 'sk-evac': '#d9726a', 'sk-load': '#9a6cf0', 'sk-idle': '#2f3843', 'c-loss': '#f07a7a', 'c-eff': '#e58bd0',
+        'sk-evdc': '#f0b44c', 'sk-evac': '#d9726a', 'sk-evac2': '#e58fb8', 'sk-load': '#9a6cf0', 'sk-idle': '#2f3843', 'c-loss': '#f07a7a', 'c-eff': '#e58bd0',
         'pv0': '#6bd36b', 'pv1': '#5fd4dc', 'pv2': '#6a78f0', 'pv3': '#a868f0', 'pv4': '#efa66a', 'pv5': '#ead66c', 'pv-third': '#c9ced6',
     },
     day: {
@@ -356,7 +359,7 @@ const STYLES = {
         'node-fg': '#fff', 'node-sub': '#f2f6f8', 'node-em': '#c4f6ea', 'node-shadow': '0 0 2px #000c,0 1px 3px #000,0 2px 10px #000d', 'leader': 'rgba(255,255,255,.7)',
         'wire-on': 'rgba(18,184,166,.9)', 'comet': '#5eead4',
         'c-solar': '#e2a900', 'c-battery': '#14b3ac', 'c-grid': '#6f6df2', 'c-ac': '#ea8a3c', 'c-dc': '#a35ff0', 'c-home': '#6b7f8c',
-        'sk-evdc': '#e39a1b', 'sk-evac': '#d4584f', 'sk-load': '#7f4ee0', 'sk-idle': '#edf2f7', 'c-loss': '#d9483f', 'c-eff': '#c2479f',
+        'sk-evdc': '#e39a1b', 'sk-evac': '#d4584f', 'sk-evac2': '#c94f8a', 'sk-load': '#7f4ee0', 'sk-idle': '#edf2f7', 'c-loss': '#d9483f', 'c-eff': '#c2479f',
         'pv0': '#3fb83f', 'pv1': '#14b5c0', 'pv2': '#5465e8', 'pv3': '#9b52e8', 'pv4': '#ea8a3c', 'pv5': '#e2a900', 'pv-third': '#7d8796',
     },
 };
@@ -376,15 +379,18 @@ const STAT_SINKS = [
     { name: 'EVDC', color: 'var(--sk-evdc)', key: 'dc_charger_lifetime_charged_energy', caption: 'EVDC Charged' },
     { name: 'LOAD', color: 'var(--sk-load)', key: null, caption: 'Load' },
     { name: 'EVAC', color: 'var(--sk-evac)', key: 'stat_evac_charge', caption: 'EVAC Charged' },
+    // Only with split_ac_chargers and a second AC charger; EVAC is then the first charger alone (see _statName).
+    { name: 'EVAC 2', color: 'var(--sk-evac2)', key: 'stat_evac_charge_2', caption: 'EVAC 2 Charged' },
     { name: 'GRID', color: 'var(--c-grid)', key: 'stat_grid_export', caption: 'Exported' },
 ];
-// How readily each source (solar, battery, EVDC, grid) feeds each consumer (battery, EVDC, load, EVAC, export); zero
-// where a device would feed itself. Fitted so that the split reproduces the flows the Sigenergy app shows.
+// How readily each source (solar, battery, EVDC, grid) feeds each consumer (battery, EVDC, load, EVAC, EVAC 2, export);
+// zero where a device would feed itself. Fitted so that the split reproduces the flows the Sigenergy app shows. EVAC 2
+// copies EVAC's column: both are AC chargers, and an empty consumer takes nothing, so the split without it is unchanged.
 const STAT_AFFINITY = [
-    [0.7921, 1, 0.0609, 0.0208, 0.0303],
-    [0, 87.6811, 0.108, 0.0151, 0.0049],
-    [0.02, 0, 0.02, 0.02, 0.02],
-    [0.0247, 0.0192, 0.1678, 0.0631, 0],
+    [0.7921, 1, 0.0609, 0.0208, 0.0208, 0.0303],
+    [0, 87.6811, 0.108, 0.0151, 0.0151, 0.0049],
+    [0.02, 0, 0.02, 0.02, 0.02, 0.02],
+    [0.0247, 0.0192, 0.1678, 0.0631, 0.0631, 0],
 ];
 const STAT_RANGES = ['Day', 'Week', 'Month', 'Year', 'Lifetime'];
 // The standalone cards also have a rolling Last 7 days, today included.
@@ -403,9 +409,10 @@ const BAR_SERIES = [
     { name: 'Imported', color: 'var(--c-grid)', source: true, at: 3 },
     { name: 'Charged', color: 'color-mix(in srgb, var(--c-battery) 62%, #000)', at: 0 },
     { name: 'EVDC Charged', color: 'color-mix(in srgb, var(--sk-evdc) 62%, #000)', at: 1 },
-    { name: 'Exported', color: 'color-mix(in srgb, var(--c-grid) 62%, #000)', at: 4 },
+    { name: 'Exported', color: 'color-mix(in srgb, var(--c-grid) 62%, #000)', at: 5 },
     { name: 'Load', color: 'var(--sk-load)', at: 2 },
     { name: 'EVAC Charged', color: 'var(--sk-evac)', at: 3 },
+    { name: 'EVAC 2 Charged', color: 'var(--sk-evac2)', at: 4 },
 ];
 
 // Weather icons in the style of Sigenergy's app (a sun or moon behind a white cloud), drawn in a 64-unit square.
@@ -610,6 +617,7 @@ class SigenergyFlowCard extends HTMLElement {
         if (config.battery_remaining_target !== undefined && !['auto', 'backup_soc', 'discharge_cut_off_soc'].includes(config.battery_remaining_target))
             throw new Error(`Unknown battery_remaining_target "${config.battery_remaining_target}". Valid values: auto, backup_soc, discharge_cut_off_soc`);
         if (config.home_includes_ac_charger !== undefined && typeof config.home_includes_ac_charger !== 'boolean') throw new Error('home_includes_ac_charger must be true or false');
+        if (config.split_ac_chargers !== undefined && typeof config.split_ac_chargers !== 'boolean') throw new Error('split_ac_chargers must be true or false');
         if (config.weather_scene !== undefined && typeof config.weather_scene !== 'boolean') throw new Error('weather_scene must be true or false');
         if (config.show_inverter_efficiency !== undefined && typeof config.show_inverter_efficiency !== 'boolean') throw new Error('show_inverter_efficiency must be true or false');
         if (config.flow_line_scale !== undefined && !(typeof config.flow_line_scale === 'number' && config.flow_line_scale >= .25 && config.flow_line_scale <= 4)) throw new Error('flow_line_scale must be a number from 0.25 to 4');
@@ -624,6 +632,7 @@ class SigenergyFlowCard extends HTMLElement {
             show_inverter_efficiency: false,
             flow_line_scale: 1,
             home_includes_ac_charger: false,
+            split_ac_chargers: false,
             battery_remaining_target: 'auto',
             garage: 'auto',
             weather_scene: true,
@@ -1908,11 +1917,32 @@ class SigenergyFlowCard extends HTMLElement {
         return third && this._has(third) ? [id, third] : [id];
     }
     // The EVAC's lifetime counters: stat_evac_charge, plus the second AC charger's total when stat_evac_charge is left at
-    // a default that is the first charger's own total rather than the plant's.
+    // a default that is the first charger's own total rather than the plant's. Split (_splitEvac), EVAC is the first
+    // charger alone: stat_evac_charge when set, else ac_charger_total_energy (the plant's counter covers both).
     _evacSources() {
+        if (this._splitEvac()) return [this.config.entities?.stat_evac_charge || this._ent('ac_charger_total_energy')];
         const id = this._ent('stat_evac_charge'), second = this._ent('ac_charger_total_energy_2');
         if (!id) return [];
         return this.config.entities?.stat_evac_charge === undefined && id === this._ent('ac_charger_total_energy') && this._has(second) && second !== id ? [id, second] : [id];
+    }
+    // The second AC charger's own lifetime counter, for EVAC 2: stat_evac_charge_2 when set, else ac_charger_total_energy_2.
+    _evac2Counter() {
+        return this._ent('stat_evac_charge_2') || this._ent('ac_charger_total_energy_2');
+    }
+    // With split_ac_chargers, Energy statistics and Energy metrics show the two AC chargers as EVAC 1 and EVAC 2, once
+    // the first's and the second's own counters both exist and differ.
+    _splitEvac() {
+        if (!this.config.split_ac_chargers) return false;
+        const first = this.config.entities?.stat_evac_charge || this._ent('ac_charger_total_energy'), second = this._evac2Counter();
+        return this._has(first) && this._has(second) && first !== second;
+    }
+    // EVAC 2's counters: none unless split.
+    _evac2Sources() {
+        return this._splitEvac() ? [this._evac2Counter()] : [];
+    }
+    // A statistics node's or bar's name: EVAC reads EVAC 1 beside EVAC 2.
+    _statName(name) {
+        return this._splitEvac() && (name === 'EVAC' || name === 'EVAC Charged') ? name.replace('EVAC', 'EVAC 1') : name;
     }
     // The solar total of [key], in kW or kWh; null without its own entity's value.
     _pvTotal(key, thirdKey) {
@@ -3191,7 +3221,8 @@ class SigenergyFlowCard extends HTMLElement {
         const pick = defs => defs.map(def => {
             if (!def.key) return 'residual';
             // Solar without its own counter would be the third-party inverter's alone, so it is left out instead.
-            const ids = def.third ? this._pvSources(def.key, def.third, true) : def.key === 'stat_evac_charge' ? this._evacSources() : [this._ent(def.key)];
+            const ids = def.third ? this._pvSources(def.key, def.third, true) : def.key === 'stat_evac_charge' ? this._evacSources()
+                : def.key === 'stat_evac_charge_2' ? this._evac2Sources() : [this._ent(def.key)];
             return this._has(ids[0]) ? [...new Set(ids.filter(id => this._has(id)))] : null;
         });
         const sourceIds = pick(STAT_SOURCES), sinkIds = pick(STAT_SINKS);
@@ -3275,7 +3306,7 @@ class SigenergyFlowCard extends HTMLElement {
                     const pair = slot.t === todayStart ? forecast.today : slot.t > todayStart && forecast.days.has(slot.t) ? [forecast.days.get(slot.t), forecast.load] : null;
                     if (pair) slot.forecast = { [solarAt]: pair[0] ?? 0, [loadAt]: pair[1] ?? 0 };
                 }
-            const series = BAR_SERIES.map((s, index) => ({ ...s, index })).filter(s => (s.source ? sourceIds : sinkIds)[s.at]);
+            const series = BAR_SERIES.map((s, index) => ({ ...s, name: this._statName(s.name), index })).filter(s => (s.source ? sourceIds : sinkIds)[s.at]);
             show(buckets.size ? `${daily ? 'Daily' : { Year: 'Monthly', Lifetime: 'Yearly' }[view.range]} energy (kWh)` : 'No recorded energy in this range', slots, series);
         } catch (error) {
             if (request !== this._barsRequest) return;
@@ -3431,7 +3462,8 @@ class SigenergyFlowCard extends HTMLElement {
         const { flows } = stat;
         if (!flows) return clear();
         const total = (list, i) => list === STAT_SOURCES ? flows[i].reduce((a, b) => a + b, 0) : flows.reduce((a, row) => a + row[i], 0);
-        const nodes = (list, ids) => list.map((def, i) => ({ ...def, i, total: total(list, i), shown: !!ids[i] })).filter(node => node.shown);
+        const nodes = (list, ids) => list.map((def, i) => ({ ...def, name: this._statName(def.name), caption: this._statName(def.caption), i, total: total(list, i), shown: !!ids[i] }))
+            .filter(node => node.shown);
         const left = nodes(STAT_SOURCES, stat.sourceIds), right = nodes(STAT_SINKS, stat.sinkIds);
         const sum = list => list.reduce((a, node) => a + node.total, 0);
         const most = Math.max(sum(left), sum(right));
