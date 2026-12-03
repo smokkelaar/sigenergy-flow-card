@@ -318,6 +318,7 @@ All options are optional.
 | `flow_line_scale` | `1` | The flow lines' thickness, as a multiple of the default. `1.5` is half as thick again, `0.5` is half. From 0.25 to 4. |
 | `show_inverter_efficiency` | `false` | Show the inverter's efficiency beside SigenStor's power, e.g. **553 W (η 68%)** (see [Inverter efficiency](#inverter-efficiency)). |
 | `battery_remaining_target` | `auto` | The SOC the remaining time counts down to while discharging. `auto`: the Backup SOC on grid, the discharge cut-off SOC off grid (by `grid_status`; on grid without it). `backup_soc`: always the Backup SOC, also for the idle power-cut estimate. `discharge_cut_off_soc`: always the discharge cut-off SOC. |
+| `split_ac_chargers` | `false` | `true` to show two AC chargers as **EVAC 1** and **EVAC 2** in Energy statistics and Energy metrics, instead of one EVAC (see [Two AC chargers](#two-ac-chargers)). |
 | `home_includes_ac_charger` | `false` | `true` when `home_power` includes the AC charger (and the second one), e.g. a third-party one. HOME, its chart line and its forecast then deduct the charger's power (see [Using the card with a third-party charger](#using-the-card-with-a-third-party-charger)). |
 | `car_shown` | `auto` | Show the car in the garage. `auto`: while it charges. `true`: always. `false`: never. A `binary_sensor`: while it's on. A `device_tracker`: while it's home (see [AC and DC car chargers](#ac-and-dc-car-chargers)). |
 | `car` | none | A different car for the garage, by name from the card's `cars/` folder, or an entity whose state is that name (see [Changing the car](#changing-the-car)). |
@@ -546,6 +547,17 @@ entities:
 
 - The Power metrics' EVAC line, HOME's balance and `home_includes_ac_charger` use both chargers' power.
 - When `stat_evac_charge` falls back to the first charger's own energy consumed, Energy statistics and Energy metrics add the second's. The plant's EVAC counter is taken as covering both.
+- `split_ac_chargers: true` shows each charger on its own in Energy statistics and Energy metrics, as **EVAC 1** and **EVAC 2**:
+  - EVAC 1 is the first charger's own counter: `stat_evac_charge` when set, else `ac_charger_total_energy`. Set `stat_evac_charge` only to a counter of the first charger alone, not the plant's.
+  - EVAC 2 is `stat_evac_charge_2` when set, else `ac_charger_total_energy_2`.
+  - Both need long-term statistics (`state_class: total_increasing`). Without a second charger, EVAC shows as before.
+
+```yaml
+split_ac_chargers: true
+entities:
+  ac_charger_total_energy: sensor.charger_1_lifetime_energy
+  ac_charger_total_energy_2: sensor.charger_2_lifetime_energy
+```
 - With two AC chargers and a DC charger, all three readings show, but the garage holds the two AC chargers' cars.
 
 ### Double garage
@@ -934,6 +946,7 @@ sigenergy_backend: sigenergy2mqtt
 | `stat_grid_import` | `sensor.sigen_0_grid_sensor_lifetime_import_energy`, fallback `sensor.sigen_0_si_total_imported_energy` |
 | `stat_grid_export` | `sensor.sigen_0_grid_sensor_lifetime_export_energy`, fallback `sensor.sigen_0_si_total_exported_energy` |
 | `stat_evac_charge` | `sensor.sigen_0_si_total_ev_ac_charged_energy`, fallback `sensor.sigen_0_ac_charger_1_total_energy_consumed`, then `sensor.sigen_0_ac_charger_2_total_energy_consumed` |
+| `stat_evac_charge_2` | `ac_charger_total_energy_2` (with `split_ac_chargers`) |
 | `daily_battery_discharge_energy` | `sensor.sigen_0_daily_discharge_energy`, fallback `sensor.sigen_0_inverter_1_daily_discharge_energy` |
 | `solar_forecast_today` | the Energy dashboard's solar forecast: `sensor.energy_production_today` (Forecast.Solar) or `sensor.solcast_pv_forecast_forecast_today` (Solcast) |
 
@@ -1103,6 +1116,7 @@ Units:
 | `stat_grid_import` | `sensor.sigen_plant_total_imported_energy` | Energy statistics: the grid as a source |
 | `stat_grid_export` | `sensor.sigen_plant_total_exported_energy` | Energy statistics: the grid as a consumer |
 | `stat_evac_charge` | `sensor.sigen_plant_total_charged_energy_of_the_evac`, fallback `sensor.sigen_ac_charger_total_energy_consumed` | Energy statistics: the AC charger |
+| `stat_evac_charge_2` | `ac_charger_total_energy_2` | Energy statistics: the second AC charger, with `split_ac_chargers` |
 | `weather` | `weather.forecast_home`, fallback `weather.home` | Weather icon and temperature at the top left of the scene. Hidden when the entity doesn't exist. Tap it to open the forecast. |
 
 An example for another brand:
