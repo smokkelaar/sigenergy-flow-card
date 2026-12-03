@@ -325,7 +325,9 @@ All options are optional.
 | `car_image` | none | The URL of your own car overlay, instead of `car`. |
 | `car_image_night` | `car_image` | The same car at night. |
 | `weather_scene` | `true` | Show the photo of the current weather, rather than the clear day or night (see [Weather forecast](#weather-forecast)). |
-| `garage` | `auto` | `double` adds a second bay on the left for a second car, when the card is wide enough (see [Double garage](#double-garage)). `auto` adds it while there are two chargers (AC and DC, or two AC). `single` never adds it. |
+| `garage` | `auto` | `double` adds a second bay on the left for a second car, when the card is wide enough (see [Double garage](#double-garage)). `triple` adds a third bay for two AC chargers and a DC charger (see [Triple garage](#triple-garage)). `auto` gives the triple garage with two AC chargers and a DC charger, else the double garage while there are two chargers (AC and DC, or two AC). `single` never adds a bay. |
+| `car_shown_3`, `car_3`, `car_image_3`, `car_image_night_3` | as the first car's | The third car, in the triple garage: the DC charger's. |
+| `ac_charger_name`, `ac_charger_name_2`, `dc_charger_name` | `AC CHARGER 1`, `AC CHARGER 2`, `DC CHARGER` | Your own names for the chargers' readings. With `split_ac_chargers`, the AC chargers' names also label them in Energy statistics and Energy metrics. |
 | `car_shown_2`, `car_2`, `car_image_2`, `car_image_night_2` | as the first car's | The second car, in the double garage: the second AC charger's, else the DC charger's. The options work like `car_shown`, `car`, `car_image` and `car_image_night`. Without `car_2` or `car_image_2`, it's the same car as the first. |
 | `grid_phases` | detected | The number of phases (1, 2 or 3) in the grid details, when detection gets it wrong. |
 | `show_energy_statistics` | `true` | Show the **Energy statistics** panel (see [Energy statistics](#energy-statistics)). |
@@ -587,6 +589,23 @@ car_shown_2: binary_sensor.second_car_home
 - On a phone in portrait, the card keeps the single garage, with whichever car is charging (the AC charger's when both are).
 - With the double garage, the charger readings move onto the driveway, each under its car, level with SigenStor and GRID.
 - The new bay and roof are an overlay that `tools/make-garage.py` makes from the card's own photos. It loads from GitHub like the cars. If it can't load, the card shows the single garage.
+
+### Triple garage
+
+With two AC chargers and a DC charger, the garage has three bays, each with its charger on the wall. That's `garage: auto`, or `garage: triple`.
+
+- The new bay on the far left holds the first AC charger's car, the middle bay the second AC charger's, and the existing bay the DC charger's.
+- The readings stand in the same order under the cars. The main roof is lengthened over both new bays, with more solar panels.
+- The third car follows `car_shown_3`, `car_3`, `car_image_3`, `car_image_night_3` and the entity `car_charging_3`, like the first car's options. With `car_shown_3: auto` it shows while a vehicle is connected to the DC charger, or it charges or discharges.
+- The scene keeps the third bay in view, scaling down rather than cropping it. Where it can't (a phone in portrait), the card shows the double garage, or the single one.
+- The overlays come from `tools/make-garage-triple.py`, for the photos and every weather scene (`python3 tools/make-weather.py --triple-only`).
+
+```yaml
+garage: triple
+ac_charger_name: Ruby
+ac_charger_name_2: Sapphire
+dc_charger_name: Sigen DC
+```
 
 ### Which car is on which charger
 
@@ -1095,6 +1114,7 @@ Units:
 | `dc_charger_limit` | `number.sigen_inverter_dc_charger_max_charging_power_limit`, fallback `number.sigen_inverter_dc_charger_maximum_charging_power_limit` (Sigenergy ESS 2.0 installs) | Opens when you tap the DC charger (⚙) |
 | `car_charging` | none | Shows the car in the garage while on, `charging` or above 0, e.g. a car's or third-party charger's charging sensor |
 | `car_charging_2` | none | With the double garage, shows the second car while on, `charging` or above 0 |
+| `car_charging_3` | none | With the triple garage, shows the third car (the DC charger's) while on, `charging` or above 0 |
 | `dc_charger_lifetime_charged_energy` | `sensor.sigen_plant_total_charged_energy_of_the_evdc`, fallback `sensor.sigen_inverter_dc_charger_total_charging_capacity`, then `sensor.sigen_inverter_dc_charger_total_charging_energy` (Sigenergy ESS 2.0 installs) | DC charger lifetime line (↓ charged) |
 | `dc_charger_lifetime_discharged_energy` | `sensor.sigen_plant_total_discharged_energy_of_the_evdc`, fallback `sensor.sigen_inverter_dc_charger_total_discharging_capacity`, then `sensor.sigen_inverter_dc_charger_total_discharging_energy` (Sigenergy ESS 2.0 installs) | DC charger lifetime line (↑ discharged, hidden while 0) |
 | `pv_strings_power` | `sensor.sigen_plant_sigen_pv_power` | PV Strings **Total** power, for the Sigenergy PV inputs. The Total row adds `third_party_pv_power`. |
