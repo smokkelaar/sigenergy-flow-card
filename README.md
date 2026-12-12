@@ -1,5 +1,7 @@
 # Sigenergy Flow Card
 
+> **Questions about this repository?** Join [Server of Smokkelaar](https://discord.gg/XTkCwmTa97) and use `#ev-and-energy`. Dutch and English are welcome.
+
 [![hacs][hacs-badge]][hacs-url]
 [![release][release-badge]][release-url]
 [![total downloads][downloads-badge]][release-url]
